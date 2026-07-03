@@ -1,0 +1,129 @@
+{
+  "name": "baremetal-ai",
+  "displayName": "Baremetal AI",
+  "description": "Cursor/Antigravity-like AI coding assistant powered entirely by local LLMs (Ollama).",
+  "version": "0.1.0",
+  "publisher": "baremetal-ai-khann",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": ["AI", "Chat", "Programming Languages"],
+  "keywords": ["ai", "ollama", "local", "llm", "chat", "cursor", "copilot"],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./out/extension.js",
+  "contributes": {
+    "viewsContainers": {
+      "auxiliarybar": [
+        {
+          "id": "baremetal-ai",
+          "title": "Baremetal AI",
+          "icon": "$(hubot)"
+        }
+      ]
+    },
+    "views": {
+      "baremetal-ai": [
+        {
+          "type": "webview",
+          "id": "baremetalAi.chat",
+          "name": "Chat",
+          "icon": "$(hubot)",
+          "contextualTitle": "Baremetal AI"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "baremetalAi.openChat",
+        "title": "Baremetal AI: Open Chat"
+      },
+      {
+        "command": "baremetalAi.reindex",
+        "title": "Baremetal AI: Reindex Workspace"
+      },
+      {
+        "command": "baremetalAi.clearHistory",
+        "title": "Baremetal AI: Clear Conversation History"
+      },
+      {
+        "command": "baremetalAi.checkOllama",
+        "title": "Baremetal AI: Check Ollama Connection"
+      }
+    ],
+    "configuration": {
+      "title": "Baremetal AI",
+      "properties": {
+        "baremetalAi.ollamaUrl": {
+          "type": "string",
+          "default": "http://localhost:11434",
+          "description": "Base URL of the Ollama server."
+        },
+        "baremetalAi.model": {
+          "type": "string",
+          "default": "qwen2.5-coder:1.5b",
+          "description": "Ollama model name. For 8GB RAM use qwen2.5-coder:1.5b or phi3:mini. For 16GB+ use deepseek-coder:6.7b."
+        },
+        "baremetalAi.embeddingModel": {
+          "type": "string",
+          "default": "nomic-embed-text",
+          "description": "Ollama embedding model used for semantic search. Requires running `ollama pull nomic-embed-text`."
+        },
+        "baremetalAi.temperature": {
+          "type": "number",
+          "default": 0.2,
+          "minimum": 0,
+          "maximum": 2,
+          "description": "Sampling temperature. Lower = more deterministic."
+        },
+        "baremetalAi.maxContextFiles": {
+          "type": "number",
+          "default": 6,
+          "description": "Max number of files to send as context."
+        },
+        "baremetalAi.maxContextBytes": {
+          "type": "number",
+          "default": 16384,
+          "description": "Hard cap on total bytes of file context (default 16 KB — small for low-RAM machines)."
+        },
+        "baremetalAi.maxFileBytes": {
+          "type": "number",
+          "default": 3500,
+          "description": "Truncate any single file to this many bytes when included."
+        },
+        "baremetalAi.historyTurns": {
+          "type": "number",
+          "default": 4,
+          "description": "Number of recent user/assistant turns to keep in conversation memory."
+        },
+        "baremetalAi.firstTokenTimeoutSec": {
+          "type": "number",
+          "default": 120,
+          "description": "Abort the request if the model hasn't produced a single token in this many seconds. Raise on slow hardware."
+        },
+        "baremetalAi.numCtx": {
+          "type": "number",
+          "default": 2048,
+          "description": "Ollama context window in tokens. Lower = much less RAM. 2048 is comfortable on 8GB; 4096+ needs 16GB."
+        },
+        "baremetalAi.numThread": {
+          "type": "number",
+          "default": 0,
+          "description": "Threads Ollama may use (0 = auto). On a 4-core CPU, set to 4."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "vscode:prepublish": "npm run compile",
+    "compile": "tsc -p ./ && node scripts/copy-assets.js",
+    "watch": "tsc -watch -p ./",
+    "package": "vsce package"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "@types/vscode": "^1.85.0",
+    "typescript": "^5.3.0"
+  }
+}

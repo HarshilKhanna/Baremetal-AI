@@ -1,0 +1,851 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy"
+  content="default-src 'none'; style-src 'unsafe-inline' {{CSP_SOURCE}}; script-src 'nonce-{{NONCE}}';">
+<title>Baremetal AI</title>
+<style>
+  :root {
+    --fg:       var(--vscode-foreground);
+    --bg:       var(--vscode-sideBar-background, var(--vscode-editor-background));
+    --muted:    var(--vscode-descriptionForeground);
+    --border:   var(--vscode-panel-border, var(--vscode-widget-border, rgba(128,128,128,0.2)));
+    --accent:   var(--vscode-button-background);
+    --accent-fg:var(--vscode-button-foreground);
+    --code-bg:  var(--vscode-textCodeBlock-background, rgba(128,128,128,0.1));
+    --input-bg: var(--vscode-input-background);
+    --input-fg: var(--vscode-input-foreground);
+    --link:     var(--vscode-textLink-foreground);
+  }
+
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  html, body {
+    height: 100%; width: 100%;
+    background: var(--bg); color: var(--fg);
+    font-family: var(--vscode-font-family, system-ui, sans-serif);
+    font-size: var(--vscode-font-size, 13px);
+    line-height: 1.5;
+  }
+
+  body {
+    display: flex; flex-direction: column;
+    opacity: 0; transition: opacity 0.25s ease;
+  }
+  body.ready { opacity: 1; }
+  body.dragging #composer { background: rgba(128,128,128,0.08); }
+
+  /* ── Header ─────────────────────────────────────────────── */
+  header {
+    flex-shrink: 0;
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 6px 12px;
+    border-bottom: 1px solid var(--border);
+    font-size: 11px; color: var(--muted);
+    gap: 8px;
+  }
+  .status { display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; }
+  .dot {
+    flex-shrink: 0;
+    width: 7px; height: 7px; border-radius: 50%;
+    background: rgba(128,128,128,0.5);
+    transition: background 0.3s;
+  }
+  .dot.ok  { background: #4ec9b0; }
+  .dot.bad { background: #f48771; }
+  #ollamaText { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #modelText  { opacity: 0.6; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .header-actions { display: flex; gap: 2px; flex-shrink: 0; }
+  .header-actions button {
+    background: transparent; border: none; cursor: pointer;
+    color: var(--muted); font-size: 11px; padding: 2px 6px;
+    border-radius: 3px; transition: color 0.15s, background 0.15s;
+  }
+  .header-actions button:hover { color: var(--fg); background: rgba(128,128,128,0.1); }
+
+  /* ── Messages ────────────────────────────────────────────── */
+  #messages {
+    flex: 1; overflow-y: auto; padding: 16px 12px;
+    display: flex; flex-direction: column; gap: 16px;
+    position: relative;
+  }
+  #messages::-webkit-scrollbar { width: 4px; }
+  #messages::-webkit-scrollbar-thumb { background: rgba(128,128,128,0.2); border-radius: 2px; }
+
+  /* ── Empty state ─────────────────────────────────────────── */
+  #empty {
+    position: absolute; inset: 0;
+    display: flex; flex-direction: column;
+    align-items: center; justify-content: center;
+    text-align: center; padding: 24px;
+    pointer-events: none;
+    animation: fadeUp 0.4s ease 0.1s both;
+  }
+  @keyframes fadeUp {
+    from { opacity: 0; transform: translateY(8px); }
+    to   { opacity: 1; transform: translateY(0); }
+  }
+  .empty-icon { font-size: 22px; opacity: 0.25; margin-bottom: 12px; }
+  .empty-title { font-size: 13px; font-weight: 600; color: var(--fg); margin-bottom: 8px; }
+  .empty-desc { font-size: 11px; color: var(--muted); line-height: 1.6; margin-bottom: 10px; }
+  .empty-hint { font-size: 10px; opacity: 0.4; }
+
+  /* ── Message cards ───────────────────────────────────────── */
+  .msg { display: flex; flex-direction: column; gap: 3px; }
+
+  .msg .role {
+    font-size: 10px; text-transform: uppercase; letter-spacing: 0.6px;
+    color: var(--muted); font-weight: 500;
+  }
+
+  .msg.user .content {
+    background: rgba(128,128,128,0.07);
+    border-left: 2px solid var(--accent);
+    padding: 7px 10px;
+    border-radius: 0 4px 4px 0;
+  }
+
+  .msg.assistant .content { padding: 2px 0; }
+
+  /* ── Markdown elements inside .content ──────────────────── */
+  .content .md-h1 {
+    font-size: 13px; font-weight: 700;
+    color: var(--fg); margin: 10px 0 5px;
+  }
+  .content .md-h2 {
+    font-size: 12px; font-weight: 600;
+    color: var(--fg); margin: 8px 0 4px;
+  }
+  .content .md-h3 {
+    font-size: 10px; font-weight: 600;
+    text-transform: uppercase; letter-spacing: 0.5px;
+    color: var(--accent); margin: 8px 0 4px;
+  }
+  .content p { margin: 3px 0; line-height: 1.55; }
+  .content ul, .content ol { padding-left: 16px; margin: 4px 0; }
+  .content li { margin: 2px 0; line-height: 1.5; }
+  .content strong { font-weight: 600; }
+  .content em { font-style: italic; opacity: 0.8; }
+  .content code {
+    font-family: var(--vscode-editor-font-family, monospace);
+    font-size: 11px;
+    background: var(--code-bg);
+    padding: 1px 4px; border-radius: 3px;
+    color: var(--vscode-textPreformat-foreground, var(--fg));
+  }
+  .content pre.code {
+    font-family: var(--vscode-editor-font-family, monospace);
+    font-size: 11px;
+    background: var(--code-bg);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 8px 10px; margin: 6px 0;
+    overflow-x: auto; white-space: pre; line-height: 1.4;
+  }
+
+  /* ── Phase / loading indicator ───────────────────────────── */
+  .phase {
+    font-size: 10px; color: var(--muted); font-style: italic;
+    margin-bottom: 3px;
+    animation: pulse 1.6s ease-in-out infinite;
+  }
+  @keyframes pulse { 0%,100% { opacity: 0.35; } 50% { opacity: 0.9; } }
+
+  /* ── Typing cursor ───────────────────────────────────────── */
+  .typing::after {
+    content: '▋';
+    animation: blink 0.9s steps(2, start) infinite;
+    margin-left: 1px; opacity: 0.65;
+    font-size: 0.9em;
+  }
+  @keyframes blink { to { visibility: hidden; } }
+
+  /* ── Composer ────────────────────────────────────────────── */
+  #composer {
+    flex-shrink: 0;
+    border-top: 1px solid var(--border);
+    padding: 10px 12px 8px;
+    position: relative;
+    transition: background 0.15s;
+  }
+  .file-refs {
+    display: flex; flex-wrap: wrap; gap: 5px;
+    margin-bottom: 7px;
+  }
+  .file-chip {
+    display: inline-flex; align-items: center; gap: 5px;
+    min-width: 0; max-width: 100%;
+    padding: 2px 6px;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    background: rgba(128,128,128,0.08);
+    color: var(--fg);
+    font-size: 11px;
+  }
+  .file-chip span {
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .file-chip button {
+    background: transparent; border: none; color: var(--muted);
+    cursor: pointer; font: inherit; line-height: 1;
+    padding: 0 1px;
+  }
+  .file-chip button:hover { color: var(--fg); }
+  #composer textarea {
+    width: 100%; background: transparent; color: var(--input-fg, var(--fg));
+    border: none; border-bottom: 1px solid var(--border);
+    padding: 4px 0 6px; font-family: inherit; font-size: inherit;
+    resize: none; min-height: 42px; max-height: 150px;
+    outline: none; line-height: 1.5;
+    transition: border-color 0.2s;
+  }
+  #composer textarea:focus { border-bottom-color: var(--accent); }
+  #composer textarea::placeholder { color: var(--muted); opacity: 0.7; }
+  .composer-row {
+    display: flex; justify-content: space-between; align-items: center;
+    margin-top: 6px; gap: 8px;
+  }
+  .composer-hint { font-size: 10px; color: var(--muted); opacity: 0.6; }
+  .mention-menu {
+    position: absolute;
+    left: 12px; right: 12px; bottom: calc(100% - 2px);
+    max-height: 180px; overflow-y: auto;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    background: var(--vscode-quickInput-background, var(--bg));
+    box-shadow: 0 4px 14px rgba(0,0,0,0.25);
+    z-index: 20;
+    padding: 3px;
+  }
+  .mention-item {
+    width: 100%;
+    display: block;
+    background: transparent; color: var(--fg);
+    border: none; border-radius: 3px;
+    text-align: left; cursor: pointer;
+    padding: 4px 6px;
+    font: inherit; font-size: 11px;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .mention-item:hover,
+  .mention-item.active {
+    background: var(--vscode-list-hoverBackground, rgba(128,128,128,0.14));
+  }
+
+  /* ── Buttons ─────────────────────────────────────────────── */
+  .btn {
+    background: var(--accent); color: var(--accent-fg);
+    border: none; padding: 4px 12px; font-size: 11px;
+    border-radius: 3px; cursor: pointer; font-family: inherit;
+    transition: filter 0.15s;
+  }
+  .btn:hover { filter: brightness(1.12); }
+  .btn:disabled { opacity: 0.45; cursor: default; filter: none; }
+  .btn.ghost {
+    background: transparent; color: var(--muted);
+    border: 1px solid var(--border);
+  }
+  .btn.ghost:hover { color: var(--fg); background: rgba(128,128,128,0.08); }
+
+  /* ── Toast ───────────────────────────────────────────────── */
+  .toast {
+    position: fixed; bottom: 56px; right: 10px; left: 10px;
+    padding: 7px 11px; border-radius: 4px;
+    background: var(--vscode-notifications-background, #2d2d2d);
+    color: var(--vscode-notifications-foreground, #eee);
+    border: 1px solid var(--border);
+    font-size: 11px; line-height: 1.45;
+    opacity: 0; transition: opacity 0.2s;
+    pointer-events: none; z-index: 100;
+    white-space: pre-wrap; word-break: break-word;
+  }
+  .toast.show   { opacity: 1; }
+  .toast.error  { border-color: #f48771; }
+  .toast.warn   { border-color: #cca700; }
+</style>
+</head>
+<body>
+
+<header>
+  <span class="status">
+    <span class="dot" id="ollamaDot"></span>
+    <span id="ollamaText">Connecting…</span>
+    <span id="modelText"></span>
+    <select id="modelSelect" style="display:none; background: transparent; border: none; color: var(--muted); outline: none; font-size: 11px; cursor: pointer; padding: 0; margin-left: 4px;" title="Change Model"></select>
+  </span>
+  <span class="header-actions">
+    <button id="prepareKb" title="Prepare Knowledge Base">prepare kb</button>
+    <button id="recheck" title="Recheck Ollama connection">recheck</button>
+    <button id="clear" title="Clear conversation">clear</button>
+  </span>
+</header>
+
+<div id="messages">
+  <div id="empty">
+    <div class="empty-icon">◈</div>
+    <div class="empty-title">Baremetal AI</div>
+    <div class="empty-desc">Ask about dead code, security smells,<br>auth flows, or anything in your workspace.</div>
+    <div class="empty-hint">Read-only · never edits your files</div>
+  </div>
+</div>
+
+<div id="composer">
+  <div class="mention-menu" id="mentionMenu" style="display:none"></div>
+  <div class="file-refs" id="fileRefs" style="display:none"></div>
+  <textarea id="input" placeholder="Ask about your code, @ a file, or drag a file here…" rows="2"></textarea>
+  <div class="composer-row">
+    <span class="composer-hint" id="composerHint">Enter · send &nbsp;·&nbsp; Shift+Enter · newline &nbsp;·&nbsp; @file for context</span>
+    <span style="display:flex;gap:6px">
+      <button class="btn ghost" id="cancelBtn" style="display:none">Stop</button>
+      <button class="btn" id="sendBtn">Send</button>
+    </span>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script nonce="{{NONCE}}">
+(function () {
+  'use strict';
+  const vscode = acquireVsCodeApi();
+
+  // ── DOM refs ──────────────────────────────────────────────
+  const $ = id => document.getElementById(id);
+  const messagesEl = $('messages');
+  const composerEl = $('composer');
+  const emptyEl    = $('empty');
+  const inputEl    = $('input');
+  const fileRefsEl = $('fileRefs');
+  const mentionMenu = $('mentionMenu');
+  const sendBtn    = $('sendBtn');
+  const cancelBtn  = $('cancelBtn');
+  const ollamaDot  = $('ollamaDot');
+  const ollamaText = $('ollamaText');
+  const modelText  = $('modelText');
+  const modelSelect = $('modelSelect');
+  const prepareKbBtn = $('prepareKb');
+  const toastEl    = $('toast');
+
+  // message id → DOM element
+  const msgDom = new Map();
+  let workspaceFiles = [];
+  let selectedFiles = [];
+  let mentionMatches = [];
+  let activeMentionIndex = 0;
+  let cachedInstalledModels = [];
+
+  // ── Markdown renderer ─────────────────────────────────────
+  // Handles: fenced code blocks, inline code, headings (#/##/###),
+  // bold (**), italic (*), unordered (-/*) and ordered (1.) lists.
+  // Streaming-safe: unclosed fences are rendered as partial code blocks.
+
+  function esc(s) {
+    return String(s)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+
+  function fmt(s) {
+    s = esc(s);
+    s = s.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
+    s = s.replace(/\*([^*\n ][^*\n]*[^*\n ])\*/g, '<em>$1</em>');
+    return s;
+  }
+
+  function renderMarkdown(raw) {
+    if (!raw) return '';
+
+    // 1. Extract fenced code blocks
+    const blocks = [];
+    let s = raw.replace(/```([^\n`]*)\n([\s\S]*?)```/g, (_, _lang, code) => {
+      blocks.push(esc(code.trimEnd()));
+      return '\x00B' + (blocks.length - 1) + '\x00';
+    });
+    // Handle unclosed fence (mid-stream)
+    s = s.replace(/```[^\n`]*\n([\s\S]*)$/, (_, code) => {
+      blocks.push(esc(code));
+      return '\x00B' + (blocks.length - 1) + '\x00';
+    });
+
+    // 2. Extract inline code
+    const inlines = [];
+    s = s.replace(/`([^`\n]+)`/g, (_, c) => {
+      inlines.push(esc(c));
+      return '\x00I' + (inlines.length - 1) + '\x00';
+    });
+
+    // 3. Line-by-line block processing
+    const lines = s.split('\n');
+    const parts = [];
+    let listTag = '';
+
+    const endList = () => {
+      if (listTag) { parts.push('</' + listTag + '>'); listTag = ''; }
+    };
+
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+
+      // Standalone code block placeholder
+      if (/^\s*\x00B\d+\x00\s*$/.test(line)) {
+        endList();
+        const bi = +line.match(/\x00B(\d+)\x00/)[1];
+        parts.push('<pre class="code">' + blocks[bi] + '</pre>');
+        continue;
+      }
+
+      // Headings
+      const hm = line.match(/^(#{1,3}) (.*)/);
+      if (hm) {
+        endList();
+        const cls = 'md-h' + hm[1].length;
+        parts.push('<div class="' + cls + '">' + fmt(hm[2]) + '</div>');
+        continue;
+      }
+
+      // Unordered list item
+      const ulm = line.match(/^[-*] (.*)/);
+      if (ulm) {
+        if (listTag === 'ol') endList();
+        if (!listTag) { parts.push('<ul>'); listTag = 'ul'; }
+        parts.push('<li>' + fmt(ulm[1]) + '</li>');
+        continue;
+      }
+
+      // Ordered list item
+      const olm = line.match(/^\d+\. (.*)/);
+      if (olm) {
+        if (listTag === 'ul') endList();
+        if (!listTag) { parts.push('<ol>'); listTag = 'ol'; }
+        parts.push('<li>' + fmt(olm[1]) + '</li>');
+        continue;
+      }
+
+      // Blank line → just end any open list; don't emit whitespace noise
+      if (!line.trim()) {
+        endList();
+        continue;
+      }
+
+      // Regular paragraph line
+      endList();
+      parts.push('<p>' + fmt(line) + '</p>');
+    }
+    endList();
+
+    // 4. Restore placeholders
+    let html = parts.join('');
+    html = html.replace(/\x00I(\d+)\x00/g, (_, i) => '<code>' + inlines[+i] + '</code>');
+    html = html.replace(/\x00B(\d+)\x00/g, (_, i) => '<pre class="code">' + blocks[+i] + '</pre>');
+    return html;
+  }
+
+  // ── Helpers ───────────────────────────────────────────────
+
+  function showEmpty() {
+    emptyEl.style.display = msgDom.size === 0 ? '' : 'none';
+  }
+
+  function isNearBottom() {
+    return messagesEl.scrollTop + messagesEl.clientHeight >= messagesEl.scrollHeight - 50;
+  }
+
+  function scrollBottom() {
+    messagesEl.scrollTop = messagesEl.scrollHeight;
+  }
+
+  function setOllamaStatus(ok, detail) {
+    ollamaDot.classList.toggle('ok',  ok);
+    ollamaDot.classList.toggle('bad', !ok);
+    ollamaText.textContent = ok ? 'Ollama' : 'Ollama: ' + (detail || 'offline');
+  }
+
+  function setModelLabel(settings, tier) {
+    if (cachedInstalledModels.length > 0) {
+      modelText.style.display = 'none';
+      modelSelect.style.display = '';
+      modelSelect.innerHTML = '';
+      for (const m of cachedInstalledModels) {
+        const opt = document.createElement('option');
+        opt.value = m;
+        if (m === settings.model) {
+          opt.selected = true;
+          opt.textContent = m + ' (' + tier + ')';
+        } else {
+          opt.textContent = m;
+        }
+        modelSelect.appendChild(opt);
+      }
+    } else {
+      modelSelect.style.display = 'none';
+      modelText.style.display = '';
+      modelText.textContent = ' · ' + settings.model + ' (' + tier + ')';
+    }
+  }
+
+  modelSelect.addEventListener('change', () => {
+    vscode.postMessage({ type: 'updateModel', model: modelSelect.value });
+  });
+
+  function showToast(level, text) {
+    toastEl.textContent = text;
+    toastEl.className = 'toast show' + (level === 'error' ? ' error' : level === 'warn' ? ' warn' : '');
+    clearTimeout(toastEl._t);
+    toastEl._t = setTimeout(() => toastEl.classList.remove('show'), 5000);
+  }
+
+  function addFileRefs(files) {
+    let changed = false;
+    for (const f of files || []) {
+      if (!f || selectedFiles.includes(f)) continue;
+      selectedFiles.push(f);
+      changed = true;
+    }
+    if (changed) renderFileRefs();
+  }
+
+  function renderFileRefs() {
+    fileRefsEl.textContent = '';
+    fileRefsEl.style.display = selectedFiles.length ? '' : 'none';
+    for (const rel of selectedFiles) {
+      const chip = document.createElement('span');
+      chip.className = 'file-chip';
+      chip.title = rel;
+      const label = document.createElement('span');
+      label.textContent = '@' + rel;
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.title = 'Remove ' + rel;
+      remove.textContent = '×';
+      remove.addEventListener('click', () => {
+        selectedFiles = selectedFiles.filter(f => f !== rel);
+        renderFileRefs();
+      });
+      chip.append(label, remove);
+      fileRefsEl.appendChild(chip);
+    }
+  }
+
+  function currentMention() {
+    const caret = inputEl.selectionStart || 0;
+    const before = inputEl.value.slice(0, caret);
+    const match = before.match(/(^|\s)@([^\s@]*)$/);
+    if (!match) return null;
+    return {
+      query: match[2].toLowerCase(),
+      start: caret - match[2].length - 1,
+      end: caret,
+    };
+  }
+
+  function updateMentionMenu() {
+    const mention = currentMention();
+    if (!mention) {
+      hideMentionMenu();
+      return;
+    }
+    mentionMatches = workspaceFiles
+      .filter(f => f.toLowerCase().includes(mention.query))
+      .slice(0, 8);
+    activeMentionIndex = Math.min(activeMentionIndex, Math.max(mentionMatches.length - 1, 0));
+    if (mentionMatches.length === 0) {
+      hideMentionMenu();
+      return;
+    }
+    mentionMenu.textContent = '';
+    mentionMatches.forEach((rel, index) => {
+      const item = document.createElement('button');
+      item.type = 'button';
+      item.className = 'mention-item' + (index === activeMentionIndex ? ' active' : '');
+      item.textContent = rel;
+      item.title = rel;
+      item.addEventListener('mousedown', e => {
+        e.preventDefault();
+        insertMention(rel);
+      });
+      mentionMenu.appendChild(item);
+    });
+    mentionMenu.style.display = '';
+  }
+
+  function hideMentionMenu() {
+    mentionMatches = [];
+    mentionMenu.style.display = 'none';
+    mentionMenu.textContent = '';
+  }
+
+  function insertMention(rel) {
+    const mention = currentMention();
+    if (!mention) return;
+    inputEl.value =
+      inputEl.value.slice(0, mention.start) +
+      '@' + rel + ' ' +
+      inputEl.value.slice(mention.end);
+    const caret = mention.start + rel.length + 2;
+    inputEl.setSelectionRange(caret, caret);
+    addFileRefs([rel]);
+    hideMentionMenu();
+    autoGrow();
+    inputEl.focus();
+  }
+
+  function extractDropCandidates(dataTransfer) {
+    const out = [];
+    if (!dataTransfer) return out;
+    for (const type of dataTransfer.types || []) {
+      const data = dataTransfer.getData(type);
+      if (!data) continue;
+      for (const line of data.split(/\r?\n/)) {
+        const trimmed = line.trim();
+        if (trimmed) out.push(trimmed);
+      }
+    }
+    for (const file of dataTransfer.files || []) {
+      if (file.name) out.push(file.name);
+    }
+    return Array.from(new Set(out));
+  }
+
+  // ── Message rendering ─────────────────────────────────────
+
+  function appendMessage(msg) {
+    emptyEl.style.display = 'none';
+    const el = document.createElement('div');
+    el.className = 'msg ' + msg.role;
+    el.dataset.id = msg.id;
+    el.innerHTML =
+      '<div class="role">' + msg.role + '</div>' +
+      '<div class="phase" style="display:none"></div>' +
+      '<div class="content"></div>';
+
+    const contentEl = el.querySelector('.content');
+    contentEl.innerHTML = renderMarkdown(msg.content || '');
+    if (msg.streaming && !msg.content) contentEl.classList.add('typing');
+
+    msgDom.set(msg.id, el);
+    messagesEl.appendChild(el);
+    scrollBottom();
+    return el;
+  }
+
+  function setPhase(messageId, phase) {
+    const el = msgDom.get(messageId);
+    if (!el) return;
+    const phaseEl = el.querySelector('.phase');
+    if (!phaseEl) return;
+    if (phase === 'loading-model') {
+      phaseEl.textContent = 'Loading model… first request can take 30s+ on 8 GB RAM';
+      phaseEl.style.display = '';
+    } else if (phase === 'generating') {
+      phaseEl.style.display = 'none';
+    } else {
+      phaseEl.style.display = 'none';
+    }
+  }
+
+  function appendStream(messageId, chunk) {
+    const el = msgDom.get(messageId);
+    if (!el) return;
+    const contentEl = el.querySelector('.content');
+    const phaseEl   = el.querySelector('.phase');
+    const atBottom  = isNearBottom();
+
+    const prev = contentEl.dataset.raw || '';
+    const next = prev + chunk;
+    contentEl.dataset.raw = next;
+    contentEl.innerHTML = renderMarkdown(next);
+    contentEl.classList.add('typing');
+    if (phaseEl) phaseEl.style.display = 'none';
+
+    if (atBottom) scrollBottom();
+  }
+
+  function endStream(messageId) {
+    const el = msgDom.get(messageId);
+    if (!el) return;
+    const contentEl = el.querySelector('.content');
+    contentEl.classList.remove('typing');
+    // Re-render from raw to ensure the final markdown is clean (no partial fences)
+    if (contentEl.dataset.raw) {
+      contentEl.innerHTML = renderMarkdown(contentEl.dataset.raw);
+    }
+    cancelBtn.style.display = 'none';
+    sendBtn.disabled = false;
+  }
+
+  // ── Send / cancel ─────────────────────────────────────────
+
+  function send() {
+    if (sendBtn.disabled) return;
+    const text = inputEl.value.trim();
+    if (!text) return;
+    vscode.postMessage({ type: 'sendMessage', text, fileRefs: [...selectedFiles] });
+    inputEl.value = '';
+    selectedFiles = [];
+    renderFileRefs();
+    hideMentionMenu();
+    autoGrow();
+    sendBtn.disabled = true;
+    cancelBtn.style.display = '';
+  }
+
+  function autoGrow() {
+    inputEl.style.height = 'auto';
+    inputEl.style.height = Math.min(inputEl.scrollHeight, 150) + 'px';
+  }
+
+  sendBtn.addEventListener('click', send);
+  cancelBtn.addEventListener('click', () => {
+    vscode.postMessage({ type: 'cancel' });
+    cancelBtn.style.display = 'none';
+    sendBtn.disabled = false;
+  });
+
+  inputEl.addEventListener('keydown', e => {
+    if (mentionMenu.style.display !== 'none' && mentionMatches.length > 0) {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        activeMentionIndex = (activeMentionIndex + 1) % mentionMatches.length;
+        updateMentionMenu();
+        return;
+      }
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        activeMentionIndex = (activeMentionIndex - 1 + mentionMatches.length) % mentionMatches.length;
+        updateMentionMenu();
+        return;
+      }
+      if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        insertMention(mentionMatches[activeMentionIndex]);
+        return;
+      }
+    }
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      send();
+    }
+    if (e.key === 'Escape') {
+      vscode.postMessage({ type: 'cancel' });
+    }
+  });
+  inputEl.addEventListener('input', () => {
+    activeMentionIndex = 0;
+    autoGrow();
+    updateMentionMenu();
+  });
+  inputEl.addEventListener('click', updateMentionMenu);
+  inputEl.addEventListener('blur', () => setTimeout(hideMentionMenu, 120));
+
+  document.addEventListener('dragover', e => {
+    e.preventDefault();
+    document.body.classList.add('dragging');
+  });
+  document.addEventListener('dragleave', e => {
+    if (!e.relatedTarget) document.body.classList.remove('dragging');
+  });
+  document.addEventListener('drop', e => {
+    e.preventDefault();
+    document.body.classList.remove('dragging');
+    const candidates = extractDropCandidates(e.dataTransfer);
+    if (candidates.length === 0) {
+      showToast('warn', 'No file path found in drop.');
+      return;
+    }
+    vscode.postMessage({ type: 'resolveFileRefs', candidates });
+  });
+
+  $('clear').addEventListener('click', () => vscode.postMessage({ type: 'clearHistory' }));
+  $('recheck').addEventListener('click', () => vscode.postMessage({ type: 'checkOllama' }));
+  $('prepareKb').addEventListener('click', () => {
+    vscode.postMessage({ type: 'prepareKb' });
+    prepareKbBtn.disabled = true;
+    prepareKbBtn.textContent = 'preparing...';
+  });
+
+  // ── Host message handler ──────────────────────────────────
+
+  window.addEventListener('message', event => {
+    const msg = event.data;
+    switch (msg.type) {
+
+      case 'init':
+        cachedInstalledModels = msg.installedModels || [];
+        setOllamaStatus(msg.ollamaOk);
+        setModelLabel(msg.settings, msg.modelTier);
+        workspaceFiles = msg.workspaceFiles || [];
+        for (const m of msg.history) appendMessage(m);
+        showEmpty();
+        // Boot animation: reveal the UI now that we have real data
+        document.body.classList.add('ready');
+        break;
+
+      case 'settingsChanged':
+        setModelLabel(msg.settings, msg.modelTier);
+        break;
+
+      case 'appendMessage':
+        appendMessage(msg.message);
+        break;
+
+      case 'streamPhase':
+        setPhase(msg.messageId, msg.phase);
+        break;
+
+      case 'streamChunk':
+        appendStream(msg.messageId, msg.chunk);
+        break;
+
+      case 'streamEnd':
+        endStream(msg.messageId);
+        break;
+
+      case 'status':
+        showToast(msg.level, msg.text);
+        break;
+
+      case 'ollamaStatus':
+        if (msg.installedModels) cachedInstalledModels = msg.installedModels;
+        setOllamaStatus(msg.ok, msg.detail);
+        if (msg.ok && msg.installedModels && msg.installedModels.length > 0) {
+          showToast('info', 'Models: ' + msg.installedModels.join(', '));
+        } else if (msg.ok) {
+          showToast('warn', 'No models installed. Run: ollama pull qwen2.5-coder:1.5b');
+        }
+        break;
+
+      case 'fileRefsResolved':
+        addFileRefs(msg.files || []);
+        if (msg.files && msg.files.length > 0) {
+          showToast('info', 'Added context: ' + msg.files.map(f => '@' + f).join(', '));
+        }
+        if (msg.failed && msg.failed.length > 0 && (!msg.files || msg.files.length === 0)) {
+          showToast('warn', 'Dropped file is not in the indexed workspace.');
+        }
+        break;
+
+      case 'historyCleared':
+        messagesEl.querySelectorAll('.msg').forEach(n => n.remove());
+        msgDom.clear();
+        showEmpty();
+        break;
+
+      case 'indexingProgress':
+        if (msg.isDone) {
+          prepareKbBtn.disabled = false;
+          prepareKbBtn.textContent = 'kb ready';
+          setTimeout(() => { prepareKbBtn.textContent = 'prepare kb'; }, 3000);
+        } else {
+          prepareKbBtn.disabled = true;
+          prepareKbBtn.textContent = `[${msg.progress}/${msg.total}] indexing`;
+        }
+        break;
+    }
+  });
+
+  vscode.postMessage({ type: 'ready' });
+})();
+</script>
+</body>
+</html>
